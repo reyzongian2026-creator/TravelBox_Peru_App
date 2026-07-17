@@ -15,7 +15,7 @@ on:
 
 env:
   AZURE_SUBSCRIPTION: "33815caa-4cfb-4a9e-b60a-8fee5caa2b08"
-  KEY_VAULT_NAME: "kvtravelboxpe"
+  KEY_VAULT_NAME: "kvtravelboxpebs"
   API_BASE_URL: "https://api.inkavoy.pe/api/v1"
 
 permissions:
