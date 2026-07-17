@@ -41,4 +41,33 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
   end
+
+  # Fix rive_native simulator linking: with :linkage => :static, the pod's
+  # OTHER_LDFLAGS (including -force_load) are not applied during the archive step.
+  # We must inject them directly into the Pods-Runner xcconfigs.
+  native_path = '$(PODS_ROOT)/../.symlinks/plugins/rive_native/native/build/iphoneos/bin'
+  sim_flags = "-Wl,-force_load,#{native_path}/emulator/librive_native.a " \
+              "-L#{native_path}/emulator " \
+              "-lrive -lrive_pls_renderer -lrive_yoga -lrive_harfbuzz -lrive_sheenbidi " \
+              "-lrive_decoders -llibpng -lzlib -llibjpeg -llibwebp -lminiaudio " \
+              "-lluau_vm -lluau_compiler -lluau_analyzer -lrive_scripting_workspace " \
+              "-lspirv_cross -lbrotli"
+
+  %w[debug profile release].each do |config_name|
+    xcconfig_path = File.join(
+      installer.sandbox.root,
+      'Target Support Files',
+      'Pods-Runner',
+      "Pods-Runner.#{config_name}.xcconfig"
+    )
+    next unless File.exist?(xcconfig_path)
+    content = File.read(xcconfig_path)
+    unless content.include?('librive_native.a')
+      File.open(xcconfig_path, 'a') do |f|
+        f.puts ""
+        f.puts "OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) #{sim_flags}"
+      end
+      puts "✅ Added rive_native simulator flags to #{File.basename(xcconfig_path)}"
+    end
+  end
 end

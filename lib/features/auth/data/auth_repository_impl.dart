@@ -438,18 +438,17 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<EmailChangeResult> initiateEmailChange({
     required String newEmail,
+    required String currentPassword,
   }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '/auth/email-change/initiate',
-        data: {'newEmail': newEmail.trim()},
+        data: {'newEmail': newEmail.trim(), 'currentPassword': currentPassword},
       );
       final data = response.data ?? <String, dynamic>{};
       return EmailChangeResult(
-        success: data['success'] as bool? ?? true,
-        message:
-            data['message']?.toString() ??
-            'Verification code sent to new email.',
+        success: true,
+        message: 'Verification code sent to new email.',
         expiresAtIso: data['expiresAt']?.toString(),
       );
     } on DioException catch (error) {
@@ -476,16 +475,16 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<EmailChangeResult> verifyEmailChange({
     required String code,
-    required String newEmail,
+    required String email,
   }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '/auth/email-change/verify',
-        data: {'code': code.trim(), 'newEmail': newEmail.trim()},
+        data: {'email': email.trim(), 'verificationCode': code.trim()},
       );
       final data = response.data ?? <String, dynamic>{};
       return EmailChangeResult(
-        success: data['success'] as bool? ?? true,
+        success: true,
         message: data['message']?.toString() ?? 'Email changed successfully.',
       );
     } on DioException catch (error) {

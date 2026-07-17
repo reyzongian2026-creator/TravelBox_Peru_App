@@ -146,9 +146,7 @@ class DiscoveryRepositoryImpl implements DiscoveryRepository {
     try {
       final response = await _dio.get<dynamic>(
         '/warehouses/$warehouseId/image',
-        options: Options(
-          responseType: ResponseType.bytes,
-        ),
+        options: Options(responseType: ResponseType.bytes),
       );
       final bytes = response.data as List<int>;
       final base64 = base64Encode(bytes);
@@ -171,20 +169,19 @@ class DiscoveryRepositoryImpl implements DiscoveryRepository {
     String? baggageSize,
   }) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
+      final response = await _dio.get<dynamic>(
         '/warehouses/nearby',
         queryParameters: {
           'lat': latitude,
           'lng': longitude,
-          'radius': radiusKm,
+          'radiusKm': radiusKm,
           if (baggageSize?.isNotEmpty == true) 'baggageSize': baggageSize,
         },
       );
-      final data = response.data;
-      if (data == null) return [];
-      final itemsRaw = data['warehouses'] ?? data['items'] ?? data['data'] ?? [];
-      return (itemsRaw as List)
-          .map((item) => Warehouse.fromJson(item as Map<String, dynamic>))
+      final items = _extractList(response.data);
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map(Warehouse.fromJson)
           .toList();
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
@@ -206,7 +203,7 @@ class DiscoveryRepositoryImpl implements DiscoveryRepository {
     String? baggageSize,
   }) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
+      final response = await _dio.get<dynamic>(
         '/warehouses/availability/search',
         queryParameters: {
           'lat': ?latitude,
@@ -217,22 +214,15 @@ class DiscoveryRepositoryImpl implements DiscoveryRepository {
           if (baggageSize?.isNotEmpty == true) 'baggageSize': baggageSize,
         },
       );
-      final data = response.data;
-      if (data == null) {
-        return const WarehouseAvailabilityResult(
-          hasAvailability: false,
-          warehouses: [],
-          totalCount: 0,
-        );
-      }
-      final itemsRaw = data['warehouses'] ?? data['items'] ?? data['data'] ?? [];
-      final warehouses = (itemsRaw as List)
-          .map((item) => Warehouse.fromJson(item as Map<String, dynamic>))
-          .toList();
+      final items = _extractList(response.data);
+      final availability = items.whereType<Map<String, dynamic>>().toList();
+      final warehouses = availability.map(_mapAvailabilityWarehouse).toList();
       return WarehouseAvailabilityResult(
-        hasAvailability: data['hasAvailability'] as bool? ?? warehouses.isNotEmpty,
+        hasAvailability:
+            availability.any((item) => item['hasAvailability'] == true) ||
+            warehouses.isNotEmpty,
         warehouses: warehouses,
-        totalCount: data['totalCount'] as int? ?? warehouses.length,
+        totalCount: warehouses.length,
       );
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
@@ -246,5 +236,28 @@ class DiscoveryRepositoryImpl implements DiscoveryRepository {
     } catch (e) {
       throw AppException.fromError(e);
     }
+  }
+
+  List<dynamic> _extractList(dynamic data) {
+    if (data is List<dynamic>) {
+      return data;
+    }
+    if (data is Map<String, dynamic>) {
+      final items = data['warehouses'] ?? data['items'] ?? data['data'];
+      if (items is List<dynamic>) {
+        return items;
+      }
+    }
+    return const [];
+  }
+
+  Warehouse _mapAvailabilityWarehouse(Map<String, dynamic> json) {
+    return Warehouse.fromJson({
+      'id': json['warehouseId'],
+      'name': json['warehouseName'],
+      'address': json['address'],
+      'cityName': json['cityName'],
+      'availableInRange': json['availableInRange'],
+    });
   }
 }

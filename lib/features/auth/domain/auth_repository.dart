@@ -83,11 +83,14 @@ abstract class AuthRepository {
     required String confirmPassword,
   });
 
-  Future<EmailChangeResult> initiateEmailChange({required String newEmail});
+  Future<EmailChangeResult> initiateEmailChange({
+    required String newEmail,
+    required String currentPassword,
+  });
 
   Future<EmailChangeResult> verifyEmailChange({
     required String code,
-    required String newEmail,
+    required String email,
   });
 }
 

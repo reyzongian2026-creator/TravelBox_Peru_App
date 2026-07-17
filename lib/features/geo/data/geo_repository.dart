@@ -49,14 +49,18 @@ class GeoSearchSuggestion {
   });
 
   factory GeoSearchSuggestion.fromJson(Map<String, dynamic> json) {
+    final lat = (json['latitude'] as num?)?.toDouble();
+    final lng = (json['longitude'] as num?)?.toDouble();
     return GeoSearchSuggestion(
       type: json['type']?.toString() ?? 'unknown',
       id: json['id']?.toString() ?? '',
-      name: json['name']?.toString() ?? '',
-      subtitle: json['subtitle']?.toString(),
+      name: json['name']?.toString() ?? json['label']?.toString() ?? '',
+      subtitle: json['subtitle']?.toString() ?? json['cityName']?.toString(),
       location: json['location'] != null
           ? GeoCoordinate.fromJson(json['location'] as Map<String, dynamic>)
-          : null,
+          : (lat != null && lng != null
+                ? GeoCoordinate(latitude: lat, longitude: lng)
+                : null),
     );
   }
 }
@@ -102,13 +106,17 @@ class GeoZone {
   });
 
   factory GeoZone.fromJson(Map<String, dynamic> json) {
+    final lat = (json['latitude'] as num?)?.toDouble();
+    final lng = (json['longitude'] as num?)?.toDouble();
     return GeoZone(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       cityId: json['cityId']?.toString(),
       center: json['center'] != null
           ? GeoCoordinate.fromJson(json['center'] as Map<String, dynamic>)
-          : null,
+          : (lat != null && lng != null
+                ? GeoCoordinate(latitude: lat, longitude: lng)
+                : null),
       type: json['type']?.toString(),
     );
   }
@@ -118,10 +126,7 @@ class GeoCoordinate {
   final double latitude;
   final double longitude;
 
-  const GeoCoordinate({
-    required this.latitude,
-    required this.longitude,
-  });
+  const GeoCoordinate({required this.latitude, required this.longitude});
 
   factory GeoCoordinate.fromJson(Map<String, dynamic> json) {
     return GeoCoordinate(
@@ -131,9 +136,9 @@ class GeoCoordinate {
   }
 
   Map<String, dynamic> toJson() => {
-        'latitude': latitude,
-        'longitude': longitude,
-      };
+    'latitude': latitude,
+    'longitude': longitude,
+  };
 }
 
 class RouteInfo {
@@ -150,14 +155,41 @@ class RouteInfo {
   });
 
   factory RouteInfo.fromJson(Map<String, dynamic> json) {
+    final points = json['points'] as List<dynamic>?;
     return RouteInfo(
-      distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 
-                  (json['distance'] as num?)?.toDouble() ?? 0.0,
-      durationMinutes: (json['durationMinutes'] as num?)?.toInt() ?? 
-                      (json['duration'] as num?)?.toInt() ?? 0,
-      polyline: (json['polyline'] as List<dynamic>?)
+      distanceKm:
+          (json['distanceKm'] as num?)?.toDouble() ??
+          (((json['distanceMeters'] as num?)?.toDouble() ??
+                  (json['distance'] as num?)?.toDouble() ??
+                  0.0) /
+              1000),
+      durationMinutes:
+          (json['durationMinutes'] as num?)?.toInt() ??
+          ((((json['durationSeconds'] as num?)?.toDouble() ??
+                      (json['duration'] as num?)?.toDouble() ??
+                      0.0) /
+                  60)
+              .round()),
+      polyline:
+          (json['polyline'] as List<dynamic>?)
               ?.map((p) => GeoCoordinate.fromJson(p as Map<String, dynamic>))
-              .toList() ?? [],
+              .toList() ??
+          points
+              ?.whereType<Map<String, dynamic>>()
+              .map(
+                (p) => GeoCoordinate(
+                  latitude:
+                      (p['latitude'] as num?)?.toDouble() ??
+                      (p['lat'] as num?)?.toDouble() ??
+                      0,
+                  longitude:
+                      (p['longitude'] as num?)?.toDouble() ??
+                      (p['lng'] as num?)?.toDouble() ??
+                      0,
+                ),
+              )
+              .toList() ??
+          [],
       encodedPolyline: json['encodedPolyline']?.toString(),
     );
   }
@@ -180,22 +212,20 @@ class GeoRepositoryImpl implements GeoRepository {
     int? baggageSize,
   }) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
+      final response = await _dio.get<dynamic>(
         '/geo/warehouses/nearby',
         queryParameters: {
           'lat': latitude,
           'lng': longitude,
-          'radius': radiusKm,
+          'radiusKm': radiusKm,
           'baggageSize': ?baggageSize,
         },
       );
 
-      final data = response.data;
-      if (data == null) return [];
-
-      final itemsRaw = data['warehouses'] ?? data['items'] ?? data['data'] ?? data as List<dynamic>;
-      return (itemsRaw as List)
-          .map((item) => Warehouse.fromJson(item as Map<String, dynamic>))
+      final items = _extractList(response.data);
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map(Warehouse.fromJson)
           .toList();
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
@@ -216,23 +246,21 @@ class GeoRepositoryImpl implements GeoRepository {
     int? baggageSize,
   }) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
+      final response = await _dio.get<dynamic>(
         '/geo/warehouses/search',
         queryParameters: {
           'lat': latitude,
           'lng': longitude,
           'query': query,
-          'radius': radiusKm,
+          'radiusKm': radiusKm,
           'baggageSize': ?baggageSize,
         },
       );
 
-      final data = response.data;
-      if (data == null) return [];
-
-      final itemsRaw = data['warehouses'] ?? data['items'] ?? data['data'] ?? data as List<dynamic>;
-      return (itemsRaw as List)
-          .map((item) => Warehouse.fromJson(item as Map<String, dynamic>))
+      final items = _extractList(response.data);
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map(Warehouse.fromJson)
           .toList();
     } on DioException catch (e) {
       throw AppException.fromDioError(e);
@@ -244,19 +272,18 @@ class GeoRepositoryImpl implements GeoRepository {
   @override
   Future<List<GeoSearchSuggestion>> getSearchSuggestions(String query) async {
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
+      final response = await _dio.get<dynamic>(
         '/geo/search',
-        queryParameters: {
-          'query': query,
-        },
+        queryParameters: {'query': query},
       );
 
-      final data = response.data;
-      if (data == null) return [];
-
-      final itemsRaw = data['suggestions'] ?? data['items'] ?? data['data'] ?? data as List<dynamic>;
-      return (itemsRaw as List)
-          .map((item) => GeoSearchSuggestion.fromJson(item as Map<String, dynamic>))
+      final items = _extractList(
+        response.data,
+        keys: const ['suggestions', 'items', 'data'],
+      );
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map(GeoSearchSuggestion.fromJson)
           .toList();
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
@@ -281,8 +308,8 @@ class GeoRepositoryImpl implements GeoRepository {
         queryParameters: {
           'originLat': originLat,
           'originLng': originLng,
-          'destLat': destLat,
-          'destLng': destLng,
+          'destinationLat': destLat,
+          'destinationLng': destLng,
         },
       );
 
@@ -303,12 +330,12 @@ class GeoRepositoryImpl implements GeoRepository {
   @override
   Future<List<GeoCity>> getCities() async {
     try {
-      final response = await _dio.get<List<dynamic>>(
-        '/geo/cities',
-      );
+      final response = await _dio.get<List<dynamic>>('/geo/cities');
       final data = response.data;
       if (data == null) return [];
-      return data.map((item) => GeoCity.fromJson(item as Map<String, dynamic>)).toList();
+      return data
+          .map((item) => GeoCity.fromJson(item as Map<String, dynamic>))
+          .toList();
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
         return [];
@@ -324,13 +351,13 @@ class GeoRepositoryImpl implements GeoRepository {
     try {
       final response = await _dio.get<List<dynamic>>(
         '/geo/zones',
-        queryParameters: {
-          'cityId': ?cityId,
-        },
+        queryParameters: {'cityId': ?cityId},
       );
       final data = response.data;
       if (data == null) return [];
-      return data.map((item) => GeoZone.fromJson(item as Map<String, dynamic>)).toList();
+      return data
+          .map((item) => GeoZone.fromJson(item as Map<String, dynamic>))
+          .toList();
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
         return [];
@@ -339,5 +366,23 @@ class GeoRepositoryImpl implements GeoRepository {
     } catch (e) {
       throw AppException.fromError(e);
     }
+  }
+
+  List<dynamic> _extractList(
+    dynamic data, {
+    List<String> keys = const ['warehouses', 'items', 'data'],
+  }) {
+    if (data is List<dynamic>) {
+      return data;
+    }
+    if (data is Map<String, dynamic>) {
+      for (final key in keys) {
+        final value = data[key];
+        if (value is List<dynamic>) {
+          return value;
+        }
+      }
+    }
+    return const [];
   }
 }

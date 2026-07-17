@@ -1,19 +1,21 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
 import '../../../shared/utils/app_exception.dart';
 
-class NotificationStore extends StateNotifier<AsyncValue<List<AppNotification>>> {
+class NotificationStore
+    extends StateNotifier<AsyncValue<List<AppNotification>>> {
   final Ref _ref;
   final int _batchSize;
-  String? _lastEventId;
+  int? _cursor;
   Timer? _periodicTimer;
   bool _isInitialized = false;
 
   NotificationStore(this._ref, {int batchSize = 20})
-      : _batchSize = batchSize,
-        super(const AsyncValue.loading()) {
+    : _batchSize = batchSize,
+      super(const AsyncValue.loading()) {
     _initialize();
   }
 
@@ -39,26 +41,30 @@ class NotificationStore extends StateNotifier<AsyncValue<List<AppNotification>>>
 
     try {
       final dio = _ref.read(dioProvider);
-      final response = await dio.get<List<dynamic>>(
-        '/notifications/my',
+      final response = await dio.get<Map<String, dynamic>>(
+        '/notifications/stream',
         queryParameters: {
           'limit': _batchSize,
-          if (_lastEventId != null) 'after': _lastEventId,
+          if (_cursor != null && _cursor! > 0) 'afterId': _cursor,
         },
       );
 
-      final notifications = (response.data ?? [])
-          .map((json) => AppNotification.fromJson(json as Map<String, dynamic>))
+      final data = response.data ?? const <String, dynamic>{};
+      final items = data['items'] as List<dynamic>? ?? const [];
+      final notifications = items
+          .whereType<Map<String, dynamic>>()
+          .map(AppNotification.fromJson)
           .toList();
 
-      if (notifications.isNotEmpty) {
-        _lastEventId = notifications.first.id;
-      }
+      final responseCursor = (data['cursor'] as num?)?.toInt();
+      _cursor = responseCursor ?? _maxNotificationId(notifications) ?? _cursor;
 
       if (state.valueOrNull != null && !showLoading) {
         final existing = state.valueOrNull!;
         final newIds = notifications.map((n) => n.id).toSet();
-        final uniqueExisting = existing.where((n) => !newIds.contains(n.id)).toList();
+        final uniqueExisting = existing
+            .where((n) => !newIds.contains(n.id))
+            .toList();
         state = AsyncValue.data([...notifications, ...uniqueExisting]);
       } else {
         state = AsyncValue.data(notifications);
@@ -140,14 +146,25 @@ class NotificationStore extends StateNotifier<AsyncValue<List<AppNotification>>>
     _periodicTimer?.cancel();
     super.dispose();
   }
+
+  int? _maxNotificationId(List<AppNotification> items) {
+    var maxId = -1;
+    for (final item in items) {
+      final parsed = int.tryParse(item.id);
+      if (parsed != null && parsed > maxId) {
+        maxId = parsed;
+      }
+    }
+    return maxId >= 0 ? maxId : null;
+  }
 }
 
 final notificationStoreProvider =
     StateNotifierProvider<NotificationStore, AsyncValue<List<AppNotification>>>(
-  (ref) {
-    return NotificationStore(ref);
-  },
-);
+      (ref) {
+        return NotificationStore(ref);
+      },
+    );
 
 final unreadNotificationCountProvider = Provider<int>((ref) {
   final notifications = ref.watch(notificationStoreProvider);
@@ -183,15 +200,20 @@ class AppNotification {
   });
 
   factory AppNotification.fromJson(Map<String, dynamic> json) {
+    final data =
+        json['data'] as Map<String, dynamic>? ?? _parsePayloadJson(json);
+    final status = json['status']?.toString().trim().toUpperCase();
     return AppNotification(
       id: json['id']?.toString() ?? '',
       type: json['type']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
-      body: json['body']?.toString() ?? '',
-      data: json['data'] as Map<String, dynamic>?,
-      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '') ?? DateTime.now(),
-      isRead: json['isRead'] as bool? ?? false,
-      route: json['route']?.toString(),
+      body: json['message']?.toString() ?? json['body']?.toString() ?? '',
+      data: data,
+      createdAt:
+          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+          DateTime.now(),
+      isRead: json['isRead'] as bool? ?? status == 'READ',
+      route: json['route']?.toString() ?? data['route']?.toString(),
     );
   }
 
@@ -216,4 +238,18 @@ class AppNotification {
       route: route ?? this.route,
     );
   }
+}
+
+Map<String, dynamic> _parsePayloadJson(Map<String, dynamic> json) {
+  final raw = json['payloadJson']?.toString();
+  if (raw == null || raw.trim().isEmpty) {
+    return const <String, dynamic>{};
+  }
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) {
+      return decoded;
+    }
+  } catch (_) {}
+  return const <String, dynamic>{};
 }
